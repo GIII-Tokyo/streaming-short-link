@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "create-broadcast": "node scripts/create-weekly-broadcast.mjs"
+    "create-broadcast": "node scripts/create-weekly-broadcast.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "googleapis": "^159.0.0"
   }
 }
-

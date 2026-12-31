@@ -6,7 +6,6 @@
       "durationMinutes": 120,
       "title": "Ibadah Minggu GIII Tokyo, {{date}}",
       "descriptionTemplate": "templates/sunday-description.txt",
-      "startTimeVariable": "YOUTUBE_START_TIME",
       "streamIdVariable": "YOUTUBE_STREAM_ID",
       "shortIoLinkIdVariable": "SHORT_IO_LINK_ID",
       "privacyStatus": "public",
@@ -29,15 +28,21 @@
         "liveReactions": true,
         "liveChat": "all-features",
         "aiFeatures": false
+      },
+      "eventSource": {
+        "type": "chmeetings",
+        "eventIdsVariable": "CHMEETINGS_LIVE_EVENT_IDS",
+        "startOffsetMinutes": 0,
+        "createDaysBefore": 6,
+        "publishDaysBefore": 1
       }
     },
     {
       "id": "test-stream",
       "enabled": true,
       "durationMinutes": 30,
-      "title": "GIII Tokyo Test Stream — {{date}}",
+      "title": "GIII Tokyo Test Stream \u2014 {{date}}",
       "descriptionTemplate": "templates/test-description.txt",
-      "startTimeVariable": "YOUTUBE_TEST_START_TIME",
       "streamIdVariable": "YOUTUBE_STREAM_ID",
       "shortIoLinkIdVariable": "SHORT_IO_TEST_LINK_ID",
       "privacyStatus": "unlisted",
@@ -60,8 +65,14 @@
         "liveReactions": true,
         "liveChat": "all-features",
         "aiFeatures": false
+      },
+      "eventSource": {
+        "type": "chmeetings",
+        "eventIdsVariable": "CHMEETINGS_LIVE_EVENT_IDS",
+        "startOffsetMinutes": -45,
+        "createDaysBefore": 6,
+        "publishDaysBefore": 1
       }
     }
   ]
 }
-

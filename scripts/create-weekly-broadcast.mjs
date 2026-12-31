@@ -1,4 +1,4 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { google } from "googleapis";
 
@@ -43,29 +43,110 @@ const selectedProfiles = selectProfiles(
   runtime.selectedProfile,
 );
 
-const targetDate = resolveTargetDate(
-  runtime.targetDateInput,
-  runtime.timeZone,
-);
-
-const formattedDate =
-  formatIndonesianDate(targetDate);
-
-const youtube = runtime.dryRun
-  ? null
-  : createYouTubeClient();
-
+const youtube = runtime.dryRun ? null : createYouTubeClient();
 const results = [];
+const now = new Date();
+const today = localDate(now);
+let latestDate = await readActivityDate("LATEST");
+let previousDate = await readActivityDate("PREVIOUS");
+let streamDates = {};
+try { streamDates = JSON.parse(await readFile("STREAM_DATES.json", "utf8")); }
+catch (error) { if (error.code !== "ENOENT") throw error; }
+async function readActivityDate(file) {
+  try {
+    const value = (await readFile(file, "utf8")).trim();
+    if (!value) return "";
+    if (!/^\d{8}$/.test(value)) throw new Error(`Invalid ${file} date.`);
+    const date = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
+    validateIsoDate(date);
+    return date;
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  }
+}
+if (runtime.targetDateInput) validateIsoDate(runtime.targetDateInput);
 
 for (const profile of selectedProfiles) {
-  const result = await processProfile({
-    youtube,
-    profile,
-    targetDate,
-    formattedDate,
-  });
+  const occurrences = await loadOccurrences(profile);
+  for (const occurrence of occurrences) {
+    const result = await processProfile({
+      youtube, profile, occurrence,
+      targetDate: occurrence.eventDate,
+      formattedDate: formatIndonesianDate(localDate(new Date(occurrence.start))),
+    });
+    results.push(result);
+    if (!runtime.dryRun) {
+      const eventDate = occurrence.eventDate;
+      streamDates[profile.id] = [...new Set([...(streamDates[profile.id] || []), eventDate])].sort();
+      await writeFile("STREAM_DATES.json", JSON.stringify(streamDates, null, 2) + "\n");
+      if (!latestDate || eventDate > latestDate) {
+        previousDate = latestDate;
+        if (previousDate) await writeFile("PREVIOUS", previousDate.replaceAll("-", "") + "\n");
+        latestDate = eventDate;
+        await writeFile("LATEST", latestDate.replaceAll("-", "") + "\n");
+      }
+    }
+  }
+}
 
-  results.push(result);
+function localDate(date) {
+  const { year, month, day } = getDatePartsInTimeZone(date, runtime.timeZone);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+async function loadOccurrences(profile) {
+  const source = profile.eventSource;
+  const ids = JSON.parse(readNamedEnvironmentVariable(source.eventIdsVariable, {
+    required: true, description: "ChMeetings parent event IDs",
+  }));
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => !/^\d+$/.test(String(id)))) {
+    throw new Error(`${source.eventIdsVariable} must be a non-empty JSON array of numeric event IDs.`);
+  }
+  const key = process.env.CHMEETINGS_API_KEY?.trim();
+  if (!key) throw new Error("CHMEETINGS_API_KEY is required, including for dry runs.");
+  const from = runtime.targetDateInput || today;
+  const to = runtime.targetDateInput || addDaysToIsoDate(today,
+    runtime.processMode === "publish" ? source.publishDaysBefore : source.createDaysBefore);
+  const found = new Map();
+  for (const id of new Set(ids.map(String))) {
+    for (let page = 1; ; page++) {
+      if (page > 1000) throw new Error("ChMeetings pagination limit exceeded.");
+      const url = new URL(`https://api.chmeetings.com/api/v1/events/${id}/occurrences`);
+      url.search = new URLSearchParams({ from, to, page: String(page), page_size: "100" });
+      const response = await fetch(url, {
+        headers: { apikey: key, Accept: "application/json" },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw new Error(`ChMeetings request failed: HTTP ${response.status}`);
+      const body = await response.json();
+      if (!Array.isArray(body.data) || body.errors?.length) throw new Error("Invalid ChMeetings occurrence response.");
+      for (const item of body.data) {
+        const start = occurrenceTime(item.start);
+        const end = occurrenceTime(item.end);
+        if (Date.parse(end) <= Date.parse(start)) throw new Error("Occurrence end must follow start.");
+        if (localDate(new Date(start)) < from || localDate(new Date(start)) > to) continue;
+        const shifted = new Date(Date.parse(start) + source.startOffsetMinutes * 60000).toISOString();
+        if (!runtime.targetDateInput && Date.parse(shifted) <= now.getTime()) continue;
+        const scheduledEnd = source.startOffsetMinutes === 0 ? end :
+          new Date(Date.parse(shifted) + profile.durationMinutes * 60000).toISOString();
+        found.set(`${id}:${start}`, { start: shifted, end: scheduledEnd, eventDate: localDate(new Date(start)) });
+      }
+      if (body.data.length < 100) break;
+    }
+  }
+  const sorted = [...found.values()].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  // A permanent short link must point to the nearest occurrence, never a later one.
+  return runtime.processMode === "publish" ? sorted.slice(0, 1) : sorted;
+}
+
+function occurrenceTime(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)) {
+    throw new Error("Expected ChMeetings local datetime yyyy-MM-ddTHH:mm:ss.");
+  }
+  validateIsoDate(value.slice(0, 10));
+  const base = zonedDateTimeToIso({ date: value.slice(0, 10), time: value.slice(11, 16), timeZone: runtime.timeZone });
+  return new Date(Date.parse(base) + Number(value.slice(17, 19)) * 1000).toISOString();
 }
 
 await writeGitHubOutputs(results);
@@ -83,24 +164,16 @@ async function processProfile({
   profile,
   targetDate,
   formattedDate,
+  occurrence,
 }) {
   console.log(`\n${"=".repeat(64)}`);
   console.log(`Processing profile: ${profile.id}`);
   console.log(`Mode: ${runtime.processMode}`);
   console.log("=".repeat(64));
 
-  const startTime = readNamedEnvironmentVariable(
-    profile.startTimeVariable,
-    {
-      required: true,
-      description: `${profile.id} start time`,
-    },
-  );
-
-  validateTime(
-    startTime,
-    profile.startTimeVariable,
-  );
+  const startTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: runtime.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date(occurrence.start));
 
   const streamId = readNamedEnvironmentVariable(
     profile.streamIdVariable,
@@ -136,17 +209,8 @@ async function processProfile({
       profileId: profile.id,
     });
 
-  const scheduledStartTime =
-    zonedDateTimeToIso({
-      date: targetDate,
-      time: startTime,
-      timeZone: runtime.timeZone,
-    });
-
-  const scheduledEndTime = new Date(
-    new Date(scheduledStartTime).getTime() +
-      profile.durationMinutes * 60_000,
-  ).toISOString();
+  const scheduledStartTime = occurrence.start;
+  const scheduledEndTime = occurrence.end;
 
   printProfileConfiguration({
     profile,
@@ -217,7 +281,7 @@ async function processProfile({
 }
 
 /**
- * Monday workflow:
+ * Create workflow:
  *
  * - find or create the upcoming broadcast
  * - bind the reusable stream
@@ -286,13 +350,11 @@ async function processCreateOnly({
     );
   }
 
-  // The configured initial status should normally
-  // already be unlisted, but enforce it here.
-  await setVideoPrivacy({
-    youtube,
-    videoId: broadcast.id,
-    privacyStatus: "unlisted",
-  });
+  // New placeholders are inserted unlisted. Reusing a placeholder must not
+  // undo a publication performed by the other hourly workflow.
+  if (!existingBroadcast) {
+    await setVideoPrivacy({ youtube, videoId: broadcast.id, privacyStatus: "unlisted" });
+  }
 
   console.log(
     "\nCreate-only processing completed.",
@@ -321,13 +383,13 @@ async function processCreateOnly({
 }
 
 /**
- * Saturday workflow:
+ * Publish workflow:
  *
  * - find the already-created broadcast in any status
  * - add it to the unlisted archive playlist
  * - make it public
  * - update Short.io
- * - demote the previous week's broadcast to unlisted
+ * - demote the previous recorded event broadcast to unlisted
  */
 async function processPublish({
   youtube,
@@ -345,7 +407,7 @@ async function processPublish({
       expectedStartTime:
         scheduledStartTime,
       statuses: ["all"],
-      matchDateOnly: true,
+      matchDateOnly: false,
     });
 
   if (!currentBroadcast) {
@@ -408,26 +470,14 @@ async function processPublish({
    * Short.io points to it do we demote the
    * previous week's broadcast.
    */
-  const previousTargetDate =
-    addDaysToIsoDate(
-      targetDate,
-      -7,
-    );
-
-  const previousScheduledStartTime =
-    zonedDateTimeToIso({
-      date: previousTargetDate,
-      time: startTime,
-      timeZone: runtime.timeZone,
-    });
-
-  const previousBroadcast =
-    await findPreviousBroadcast({
-      youtube,
-      profile,
-      expectedStartTime:
-        previousScheduledStartTime,
-    });
+  const demotionDate = (streamDates[profile.id] || []).filter(date => date < targetDate).at(-1)
+    || (latestDate && latestDate < targetDate ? latestDate : previousDate);
+  const streamDayOffset = Math.round((Date.parse(localDate(new Date(scheduledStartTime))) - Date.parse(targetDate)) / 86400000);
+  const previousBroadcast = demotionDate && demotionDate < targetDate
+    ? await findBroadcast({ youtube, profile,
+        expectedStartTime: zonedDateTimeToIso({ date: addDaysToIsoDate(demotionDate, streamDayOffset), time: startTime, timeZone: runtime.timeZone }),
+        statuses: ["all"], matchDateOnly: true })
+    : null;
 
   let previousBroadcastDemoted = false;
 
@@ -446,11 +496,11 @@ async function processPublish({
     previousBroadcastDemoted = true;
 
     console.log(
-      "\nPrevious week's broadcast changed to unlisted.",
+      "\nPrevious recorded broadcast changed to unlisted.",
     );
   } else {
     console.log(
-      "\nNo matching previous-week broadcast was found; demotion skipped.",
+      "\nNo matching previous recorded broadcast was found; demotion skipped.",
     );
   }
 
@@ -592,10 +642,13 @@ function validateProfile(profile) {
     `${profile.id}.descriptionTemplate`,
   );
 
-  requireNonEmptyString(
-    profile.startTimeVariable,
-    `${profile.id}.startTimeVariable`,
-  );
+  const source = profile.eventSource;
+  if (source?.type !== "chmeetings" || !source.eventIdsVariable ||
+      !Number.isInteger(source.startOffsetMinutes) ||
+      !Number.isInteger(source.createDaysBefore) || source.createDaysBefore < 0 || source.createDaysBefore > 365 ||
+      !Number.isInteger(source.publishDaysBefore) || source.publishDaysBefore < 0 || source.publishDaysBefore > source.createDaysBefore) {
+    throw new Error(`${profile.id}: invalid ChMeetings eventSource configuration.`);
+  }
 
   validateOptionalString(
     profile.streamIdVariable,
@@ -941,30 +994,6 @@ async function findUpcomingBroadcast({
  * A completed broadcast is normally returned under
  * completed, but "all" is used as a fallback.
  */
-async function findPreviousBroadcast({
-  youtube,
-  profile,
-  expectedStartTime,
-}) {
-  const completed = await findBroadcast({
-    youtube,
-    profile,
-    expectedStartTime,
-    statuses: ["completed"],
-  });
-
-  if (completed) {
-    return completed;
-  }
-
-  return findBroadcast({
-    youtube,
-    profile,
-    expectedStartTime,
-    statuses: ["all"],
-  });
-}
-
 async function findBroadcast({
   youtube,
   profile,
