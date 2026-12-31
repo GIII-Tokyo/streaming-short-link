@@ -11,7 +11,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate required secrets
+      - name: Validate required secrets and variables
+        id: configuration
         shell: bash
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -19,6 +20,8 @@ jobs:
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
           SHORT_IO_API_KEY: ${{ secrets.SHORT_IO_API_KEY }}
           SHORT_IO_LINK_ID: ${{ secrets.SHORT_IO_LINK_ID }}
+          CHMEETINGS_API_KEY: ${{ secrets.CHMEETINGS_API_KEY }}
+          CHMEETINGS_LIVE_EVENT_IDS: ${{ vars.CHMEETINGS_LIVE_EVENT_IDS }}
         run: |
           set -euo pipefail
 
@@ -27,7 +30,9 @@ jobs:
             GOOGLE_CLIENT_SECRET \
             GOOGLE_REFRESH_TOKEN \
             SHORT_IO_API_KEY \
-            SHORT_IO_LINK_ID
+            SHORT_IO_LINK_ID \
+            CHMEETINGS_API_KEY \
+            CHMEETINGS_LIVE_EVENT_IDS
           do
             if [[ -z "${!name:-}" ]]; then
               echo "::error::$name is missing"
@@ -37,6 +42,7 @@ jobs:
 
       - name: Obtain Google access token
         id: google-token
+        if: ${{ !cancelled() && steps.configuration.outcome == 'success' }}
         shell: bash
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -68,6 +74,8 @@ jobs:
           echo "access_token=$ACCESS_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: Verify authorized YouTube channel
+        id: youtube
+        if: ${{ !cancelled() && steps.google-token.outcome == 'success' }}
         shell: bash
         env:
           ACCESS_TOKEN: ${{ steps.google-token.outputs.access_token }}
@@ -91,6 +99,8 @@ jobs:
             <<< "$RESPONSE"
 
       - name: Verify Short.io credentials
+        id: shortio
+        if: ${{ !cancelled() && steps.configuration.outcome == 'success' }}
         shell: bash
         env:
           SHORT_IO_API_KEY: ${{ secrets.SHORT_IO_API_KEY }}
@@ -115,3 +125,101 @@ jobs:
           fi
 
           echo "Short.io credentials and link ID are valid."
+
+      - name: Verify ChMeetings event and occurrence access
+        id: chmeetings
+        if: ${{ !cancelled() && steps.configuration.outcome == 'success' }}
+        shell: python
+        env:
+          CHMEETINGS_API_KEY: ${{ secrets.CHMEETINGS_API_KEY }}
+          CHMEETINGS_LIVE_EVENT_IDS: ${{ vars.CHMEETINGS_LIVE_EVENT_IDS }}
+          YOUTUBE_TIME_ZONE: ${{ vars.YOUTUBE_TIME_ZONE }}
+        run: |
+          import datetime
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+
+          checked_events = []
+
+          def fail(message):
+              print(f"::error::{message}")
+              raise SystemExit(1)
+
+          try:
+              event_ids = json.loads(os.environ["CHMEETINGS_LIVE_EVENT_IDS"])
+          except json.JSONDecodeError:
+              fail("CHMEETINGS_LIVE_EVENT_IDS must be a JSON array of event IDs.")
+          if not isinstance(event_ids, list) or not event_ids or any(
+              not re.fullmatch(r"[0-9]+", str(value)) for value in event_ids
+          ):
+              fail("CHMEETINGS_LIVE_EVENT_IDS must be a non-empty array of numeric event IDs.")
+
+          try:
+              today = datetime.datetime.now(ZoneInfo(os.environ.get("YOUTUBE_TIME_ZONE") or "Asia/Tokyo")).date()
+          except (KeyError, ValueError):
+              fail("YOUTUBE_TIME_ZONE is invalid.")
+          query = urllib.parse.urlencode({
+              "from": today.isoformat(),
+              "to": (today + datetime.timedelta(days=7)).isoformat(),
+              "page": 1, "page_size": 100,
+          })
+          for event_id in dict.fromkeys(map(str, event_ids)):
+              request = urllib.request.Request(
+                  f"https://api.chmeetings.com/api/v1/events/{event_id}/occurrences?{query}",
+                  headers={"apikey": os.environ["CHMEETINGS_API_KEY"], "Accept": "application/json"},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      body = json.load(response)
+              except urllib.error.HTTPError as error:
+                  fail(f"ChMeetings event {event_id}: HTTP {error.code}. Check the key's Events Read scope and event access.")
+              except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                  fail(f"ChMeetings event {event_id}: connection failed or response was not JSON.")
+              if not isinstance(body, dict) or body.get("errors") or not isinstance(body.get("data"), list):
+                  fail(f"ChMeetings event {event_id}: invalid occurrence response.")
+              print(f"ChMeetings event {event_id}: access verified; {len(body['data'])} occurrences on the first page in the next seven days.")
+              checked_events.append({"id": event_id, "count": len(body["data"])})
+              (Path(os.environ["RUNNER_TEMP"]) / "chmeetings-connection-report.json").write_text(json.dumps(checked_events))
+              # Zero occurrences is valid for annual events outside their season.
+
+      - name: Write API connection report
+        if: ${{ always() }}
+        shell: python
+        env:
+          CONFIGURATION_RESULT: ${{ steps.configuration.outcome }}
+          GOOGLE_RESULT: ${{ steps.google-token.outcome }}
+          YOUTUBE_RESULT: ${{ steps.youtube.outcome }}
+          SHORTIO_RESULT: ${{ steps.shortio.outcome }}
+          CHMEETINGS_RESULT: ${{ steps.chmeetings.outcome }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          checks = [
+              ("Required secrets and variables", "CONFIGURATION_RESULT"),
+              ("Google OAuth", "GOOGLE_RESULT"),
+              ("YouTube channel access", "YOUTUBE_RESULT"),
+              ("Short.io link access", "SHORTIO_RESULT"),
+              ("ChMeetings event occurrence access", "CHMEETINGS_RESULT"),
+          ]
+          labels = {"success": "✅ Passed", "failure": "❌ Failed", "skipped": "⏭️ Skipped", "cancelled": "Cancelled"}
+          lines = ["## API connection report", "", "| Check | Result |", "| --- | --- |"]
+          for title, variable in checks:
+              result = os.environ.get(variable, "")
+              lines.append(f"| {title} | {labels.get(result, 'Not run')} |")
+          report = Path(os.environ["RUNNER_TEMP"]) / "chmeetings-connection-report.json"
+          if report.exists():
+              lines += ["", "### Verified ChMeetings events", "", "| Parent event ID | Occurrences returned (first page) |", "| --- | ---: |"]
+              for event in json.loads(report.read_text()):
+                  lines.append(f"| {event['id']} | {event['count']} |")
+              lines += ["", "Query window: today through seven calendar days ahead in the configured timezone. Zero occurrences is valid for annual events outside their season."]
+          lines += ["", "Read-only checks: no streams, events, visibility settings, or short-link destinations were changed.", "", "For failed checks, open the corresponding step log for details."]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("\n".join(lines) + "\n")
