@@ -1,9 +1,9 @@
 name: Create weekly YouTube broadcast
 
 on:
-  # Monday 10:23 JST
+  # Discover upcoming occurrences hourly
   schedule:
-    - cron: "23 1 * * 1"
+    - cron: "23 * * * *"
 
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ on:
 
       target_date:
         description: >
-          Broadcast date in YYYY-MM-DD. Leave empty for next Sunday.
+          Broadcast date in YYYY-MM-DD. Leave empty for upcoming configured events.
         required: false
         type: string
 
@@ -30,11 +30,12 @@ on:
         type: boolean
 
 concurrency:
-  group: weekly-youtube-create
+  group: youtube-broadcasts
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   create:
@@ -57,10 +58,10 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
 
+          CHMEETINGS_API_KEY: ${{ secrets.CHMEETINGS_API_KEY }}
+          CHMEETINGS_LIVE_EVENT_IDS: ${{ vars.CHMEETINGS_LIVE_EVENT_IDS }}
           YOUTUBE_TIME_ZONE: ${{ vars.YOUTUBE_TIME_ZONE }}
           YOUTUBE_PLAYLIST_ID: ${{ vars.YOUTUBE_PLAYLIST_ID }}
-          YOUTUBE_START_TIME: ${{ vars.YOUTUBE_START_TIME }}
-          YOUTUBE_TEST_START_TIME: ${{ vars.YOUTUBE_TEST_START_TIME }}
 
           YOUTUBE_STREAM_ID: ${{ secrets.YOUTUBE_STREAM_ID }}
 
@@ -84,3 +85,33 @@ jobs:
 
         run: node scripts/create-weekly-broadcast.mjs
 
+
+      - name: Commit successful stream dates
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || !inputs.dry_run) }}
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "$DEFAULT_BRANCH" ]; then exit 0; fi
+          git add -- LATEST
+          if [ -f STREAM_DATES.json ]; then git add -- STREAM_DATES.json; fi
+          if [ -f PREVIOUS ]; then git add -- PREVIOUS; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update latest streaming event date"
+          git pull --rebase origin "$DEFAULT_BRANCH"
+          git push origin "HEAD:$DEFAULT_BRANCH"
+
+      # GITHUB_TOKEN pushes do not trigger push workflows; dispatch explicitly.
+      - name: Check whether streams can be published
+        if: ${{ success() && (github.event_name != 'workflow_dispatch' || !inputs.dry_run) && github.ref_name == github.event.repository.default_branch }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SELECTED_PROFILE: ${{ inputs.profile || 'all' }}
+        run: >-
+          gh workflow run publish-weekly-broadcast.yml
+          --ref "$DEFAULT_BRANCH"
+          -f "profile=$SELECTED_PROFILE"
+          -f dry_run=false

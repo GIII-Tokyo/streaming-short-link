@@ -1,9 +1,9 @@
 name: Publish weekly YouTube broadcast
 
 on:
-  # Saturday 15:23 JST
+  # Publish the nearest occurrence within one day, hourly
   schedule:
-    - cron: "23 6 * * 6"
+    - cron: "43 * * * *"
 
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ on:
 
       target_date:
         description: >
-          Broadcast date in YYYY-MM-DD. Leave empty for the upcoming Sunday (including today).
+          Broadcast date in YYYY-MM-DD. Leave empty for the nearest configured event.
         required: false
         type: string
 
@@ -30,7 +30,7 @@ on:
         type: boolean
 
 concurrency:
-  group: weekly-shortio-update
+  group: youtube-broadcasts
   cancel-in-progress: false
 
 permissions:
@@ -61,10 +61,10 @@ jobs:
           SHORT_IO_LINK_ID: ${{ secrets.SHORT_IO_LINK_ID }}
           SHORT_IO_TEST_LINK_ID: ${{ secrets.SHORT_IO_TEST_LINK_ID }}
 
+          CHMEETINGS_API_KEY: ${{ secrets.CHMEETINGS_API_KEY }}
+          CHMEETINGS_LIVE_EVENT_IDS: ${{ vars.CHMEETINGS_LIVE_EVENT_IDS }}
           YOUTUBE_TIME_ZONE: ${{ vars.YOUTUBE_TIME_ZONE }}
           YOUTUBE_PLAYLIST_ID: ${{ vars.YOUTUBE_PLAYLIST_ID }}
-          YOUTUBE_START_TIME: ${{ vars.YOUTUBE_START_TIME }}
-          YOUTUBE_TEST_START_TIME: ${{ vars.YOUTUBE_TEST_START_TIME }}
 
           YOUTUBE_BROADCAST_CONFIG: config/youtube-broadcasts.json
           PROCESS_MODE: publish
