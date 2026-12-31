@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 // Exercise the scheduling helpers directly without API credentials or dependencies.
-const source = await readFile(new URL('../scripts/create-weekly-broadcast.mjs', import.meta.url), 'utf8');
+const source = await readFile(new URL('../scripts/manage-event-broadcasts.mjs', import.meta.url), 'utf8');
 const functions = source.slice(source.indexOf('function localDate('), source.indexOf('await writeGitHubOutputs(results);'));
 const dateHelpers = source.slice(source.indexOf('function addDaysToIsoDate('), source.indexOf('function formatIndonesianDate('));
 function context(mode, data) {

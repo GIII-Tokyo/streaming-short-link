@@ -83,7 +83,7 @@ jobs:
                 && inputs.dry_run
                 || false }}
 
-        run: node scripts/create-weekly-broadcast.mjs
+        run: node scripts/manage-event-broadcasts.mjs
 
 
       - name: Commit successful stream dates
