@@ -1,4 +1,4 @@
-name: Create weekly YouTube broadcast
+name: Create event YouTube broadcasts
 
 on:
   # Discover upcoming occurrences hourly
@@ -111,7 +111,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           SELECTED_PROFILE: ${{ inputs.profile || 'all' }}
         run: >-
-          gh workflow run publish-weekly-broadcast.yml
+          gh workflow run publish-event-broadcasts.yml
           --ref "$DEFAULT_BRANCH"
           -f "profile=$SELECTED_PROFILE"
           -f dry_run=false

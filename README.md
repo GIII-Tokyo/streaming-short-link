@@ -33,7 +33,7 @@ Run `npm ci` then `npm test`. API operations require a configured account; tests
 
 ## Manual creation and publication handoff
 
-In Actions, select **Create weekly YouTube broadcast → Run workflow**. Choose a profile, optionally enter an event date, and disable `dry_run` to create streams. Dry runs remain the manual default.
+In Actions, select **Create event YouTube broadcasts → Run workflow**. Choose a profile, optionally enter an event date, and disable `dry_run` to create streams. Dry runs remain the manual default.
 
 After a successful real creation on the default branch, the creation workflow commits and pushes date changes, then explicitly dispatches the publication workflow with the selected profile. It dispatches even if dates did not change, so retries can still check publication. The publication check uses its normal date window; a manually chosen future creation date does not force early publication.
 

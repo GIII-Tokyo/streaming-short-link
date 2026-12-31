@@ -1,4 +1,4 @@
-name: Publish weekly YouTube broadcast
+name: Publish event YouTube broadcasts
 
 on:
   # Publish the nearest occurrence within one day, hourly
