@@ -12,8 +12,10 @@ In `config/youtube-broadcasts.json`:
 
 - Main stream starts and ends at the occurrence's start and end.
 - Test stream starts 45 minutes before the occurrence and lasts 30 minutes.
-- `createDaysBefore: 6` prepares occurrences through six calendar days ahead.
-- `publishDaysBefore: 1` publishes the nearest future stream through the following calendar day. It applies the profile's visibility: main public, test unlisted.
+- `createDaysBefore: 6` prepares links starting on event date minus six calendar days (less than a week away). Later runs reuse existing links or catch up on missed creation.
+- `publishDaysBefore: 1` makes the nearest upcoming event eligible on event date minus one calendar day. It applies the profile's visibility (main public, test unlisted), updates Short.io, and demotes the previous recorded event. Missed publication can catch up on the event day before the stream starts.
+
+For a Sunday event, links are prepared on Monday and published on Saturday. These are calendar dates in `YOUTUBE_TIME_ZONE`, rather than exact 144-hour and 24-hour countdowns. The hourly workflows check these windows; preparing a link does not publish it early.
 
 Manual `target_date` selects the ChMeetings event date (`YYYY-MM-DD`), including when the test stream falls on the preceding day. Dry runs still read ChMeetings but do not change YouTube, Short.io or date files. They do not need Google credentials.
 

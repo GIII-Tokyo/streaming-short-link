@@ -51,3 +51,31 @@ test('malformed occurrence fails without creating anything', async () => {
   const { sandbox } = context('create-only', [{ start: null, end: null }]);
   await assert.rejects(sandbox.loadOccurrences(profile), /Expected ChMeetings/);
 });
+
+test('automatic creation includes day six but excludes day seven', async () => {
+  const { sandbox, calls } = context('create-only', [
+    { start: '2027-01-06T10:15:00', end: '2027-01-06T13:00:00' },
+    { start: '2027-01-07T10:15:00', end: '2027-01-07T13:00:00' },
+  ]);
+  sandbox.runtime.targetDateInput = '';
+  const result = await sandbox.loadOccurrences(profile);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].eventDate, '2027-01-06');
+  assert.equal(new URL(calls[0]).searchParams.get('to'), '2027-01-06');
+});
+
+test('automatic publication waits until event date minus one day', async () => {
+  const occurrence = [{ start: '2027-01-03T10:15:00', end: '2027-01-03T13:00:00' }];
+  const { sandbox } = context('publish', occurrence);
+  sandbox.runtime.targetDateInput = '';
+  sandbox.today = '2027-01-01';
+  sandbox.now = new Date('2027-01-01T00:00:00Z');
+  assert.equal((await sandbox.loadOccurrences(profile)).length, 0);
+  sandbox.today = '2027-01-02';
+  sandbox.now = new Date('2027-01-02T00:00:00Z');
+  assert.equal((await sandbox.loadOccurrences(profile)).length, 1);
+  // A missed day-minus-one run can catch up before the stream starts.
+  sandbox.today = '2027-01-03';
+  sandbox.now = new Date('2027-01-02T15:00:00Z');
+  assert.equal((await sandbox.loadOccurrences(profile)).length, 1);
+});
