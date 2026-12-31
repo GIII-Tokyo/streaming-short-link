@@ -52,6 +52,13 @@ let previousDate = await readActivityDate("PREVIOUS");
 let streamDates = {};
 try { streamDates = JSON.parse(await readFile("STREAM_DATES.json", "utf8")); }
 catch (error) { if (error.code !== "ENOENT") throw error; }
+// Preserve committed dates when upgrading the former Sunday-only profile ID.
+if (streamDates["sunday-service"]) {
+  streamDates["main-service"] = [...new Set([
+    ...(streamDates["main-service"] || []), ...streamDates["sunday-service"],
+  ])].sort();
+  delete streamDates["sunday-service"];
+}
 async function readActivityDate(file) {
   try {
     const value = (await readFile(file, "utf8")).trim();

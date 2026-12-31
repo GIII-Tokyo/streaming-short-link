@@ -8,7 +8,9 @@ Add the GitHub Actions secret `CHMEETINGS_API_KEY` with Events Read access. Set 
 
 Set `YOUTUBE_TIME_ZONE` to the church's ChMeetings timezone (default `Asia/Tokyo`). ChMeetings occurrence timestamps are local church times.
 
-In `config/youtube-broadcasts.json`:
+In `config/youtube-broadcasts.json`, `main-service` handles all selected service events and `test-stream` handles their test broadcasts. Existing `sunday-service` date history is migrated automatically on a successful real run.
+
+Profile timing:
 
 - Main stream starts and ends at the occurrence's start and end.
 - Test stream starts 45 minutes before the occurrence and lasts 30 minutes.

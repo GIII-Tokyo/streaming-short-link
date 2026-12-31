@@ -1,7 +1,7 @@
 {
   "broadcasts": [
     {
-      "id": "sunday-service",
+      "id": "main-service",
       "enabled": true,
       "durationMinutes": 120,
       "title": "Ibadah Minggu GIII Tokyo, {{date}}",

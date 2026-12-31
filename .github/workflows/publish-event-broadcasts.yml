@@ -14,7 +14,7 @@ on:
         type: choice
         options:
           - all
-          - sunday-service
+          - main-service
           - test-stream
 
       target_date:
